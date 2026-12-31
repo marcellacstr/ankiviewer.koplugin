@@ -780,7 +780,8 @@ function AnkiViewerStudyScreen:init()
     }
 
     -- True/False flow: answer buttons (front) and "Next" (back)
-    local tf_width = math.floor(Screen:getWidth() * 0.85)
+    local tf_width = math.floor(Screen:getWidth() * 0.7)
+    local tf_bottom_lift = Screen:scaleBySize(40)
     local tf_front_row = ButtonTable:new{
         shrink_unneeded_width = true,
         width = tf_width,
@@ -810,7 +811,7 @@ function AnkiViewerStudyScreen:init()
         self.card_frame,
         VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
         tf_front_row,
-        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing },
+        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing + tf_bottom_lift },
     }
     self.tf_back_layout = VerticalGroup:new{
         align = "center",
@@ -820,7 +821,7 @@ function AnkiViewerStudyScreen:init()
         self.card_frame,
         VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
         tf_back_row,
-        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing },
+        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing + tf_bottom_lift },
     }
 
     self.active_layout = self.front_layout
