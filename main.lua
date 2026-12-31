@@ -374,7 +374,12 @@ function AnkiViewerStudyScreen:init()
     if fullscreen_mode then
         card_width = Screen:getWidth() - (frame_extras * 2)
         top_bottom_spacing = Size.padding.small
+        -- Space taken by the progress block (2 text lines + bar + spans) and by the
+        -- lift under the True/False buttons; the card shrinks so nothing leaves the screen.
+        local progress_line_h = math.ceil(Font:getFace("smallinfofont").size * 1.4)
+        local progress_extra = progress_line_h * 2 + Screen:scaleBySize(8) + VERTICAL_SPAN_SMALL * 3
         card_height = Screen:getHeight() - Size.item.height_large * 3.5 - (top_bottom_spacing * 2) - (frame_extras * 2)
+            - progress_extra - Screen:scaleBySize(40)
     else
         card_width = math.floor(Screen:getWidth() * 0.85)
         card_height = Size.item.height_large * 8
