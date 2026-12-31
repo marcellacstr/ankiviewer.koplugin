@@ -417,6 +417,10 @@ function AnkiViewerStudyScreen:init()
         face = Font:getFace("smallinfofont"),
         text = "",
     }
+    self.progress_text2 = TextWidget:new{
+        face = Font:getFace("smallinfofont"),
+        text = "",
+    }
     self.progress_bar = ProgressWidget:new{
         width = math.floor(Screen:getWidth() * 0.8),
         height = Screen:scaleBySize(8),
@@ -553,6 +557,7 @@ function AnkiViewerStudyScreen:init()
         self.title_widget,
         VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
         self.progress_text,
+        self.progress_text2,
         VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
         self.progress_bar,
     }
@@ -872,8 +877,9 @@ function AnkiViewerStudyScreen:updateProgress()
     local stats = AnkiDB.getQueueStats(self.deck_id, nil, self:getDailyNewLimit())
     local total = stats.done + stats.remaining
     local pct = total > 0 and (stats.done / total) or 1
-    self.progress_text:setText(string.format("Restam %d · Novos %d · Revisão %d · Reaprender %d  |  Feitos hoje: %d",
-        stats.remaining, stats.new, stats.review, stats.learning, stats.done))
+    self.progress_text:setText(string.format("Restam %d · Feitos hoje: %d", stats.remaining, stats.done))
+    self.progress_text2:setText(string.format("Novos %d · Revisão %d · Reaprender %d",
+        stats.new, stats.review, stats.learning))
     self.progress_bar:setPercentage(pct)
     return stats
 end
