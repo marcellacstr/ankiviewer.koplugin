@@ -78,6 +78,8 @@ Imported decks and review progress are stored in KOReader's data directory; remo
 - **Enhanced Touch Areas** – Rating button tap areas extend upward to include interval labels for easier tapping.
 - **Randomize Cards** – Optionally randomize cards with the same due date.
 - **Daily New Card Limit** – Control how many new cards you see per day.
+- **True/False mode (fork)** – If the back of a card starts with `CERTO`/`ERRADO` (also `Verdadeiro`/`Falso`, `True`/`False`), the card shows **Certo** / **Errado** buttons instead of *Show answer* and the four ratings. After you answer you see `ACERTOU`/`ERROU`, the key and the explanation, then **Próximo**. Scheduling is automatic: a miss counts as a lapse (card returns in minutes and grows more slowly afterwards, so cards you miss often keep coming back); a hit grows the interval, faster for cards you have never missed. Cards without a key keep the classic flow.
+- **Progress bar (fork)** – The study screen shows `Restam N · Novos · Revisão · Reaprender | Feitos hoje`, with a bar of answered / (answered + remaining) for today, and an end-of-session message with the time of the next due card.
 - **Field Mapping** – Customize which Anki fields appear on the front and back of cards.
 
 ## Notes and limitations

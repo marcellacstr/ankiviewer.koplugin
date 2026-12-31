@@ -45,6 +45,13 @@ local SCHEMA_STATEMENTS = {
         UNIQUE(deck_id, date)
     )]],
     [[CREATE INDEX IF NOT EXISTS idx_daily_new_cards_deck_date ON daily_new_cards(deck_id, date)]],
+    [[CREATE TABLE IF NOT EXISTS daily_reviews (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        deck_id INTEGER NOT NULL REFERENCES decks(id) ON DELETE CASCADE,
+        date TEXT NOT NULL,
+        count INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(deck_id, date)
+    )]],
 }
 
 -- Columns added after schema version 4. They are added in place instead of
@@ -830,6 +837,77 @@ function DB.updateCardScheduling(card, rating, now_ts, min_interval_days)
         reps = new_reps,
         lapses = new_lapses,
     }
+end
+
+-- Counts one answered card for today (drives the progress bar).
+function DB.incrementDailyReviewsCount(deck_id)
+    DB.init()
+    if not deck_id then
+        return
+    end
+    local today = getTodayDateString()
+    withConnection(function(conn)
+        local stmt = conn:prepare([[INSERT INTO daily_reviews (deck_id, date, count) VALUES (?, ?, 1)
+            ON CONFLICT(deck_id, date) DO UPDATE SET count = count + 1;]])
+        stmt:bind(deck_id, today)
+        stmt:step()
+        stmt:close()
+    end)
+end
+
+-- True/False answer: a miss is an "again" (lapse, short relearn step, lower ease,
+-- so the card keeps coming back); a hit is "good", or "easy" for cards that have
+-- never been missed and already have 2+ reps.
+function DB.updateCardTrueFalse(card, correct, now_ts, min_interval_days)
+    if not card or not card.id then
+        return nil
+    end
+    local rating
+    if not correct then
+        rating = "again"
+    elseif (card.lapses or 0) == 0 and (card.reps or 0) >= 2 then
+        rating = "easy"
+    else
+        rating = "good"
+    end
+    local updated = DB.updateCardScheduling(card, rating, now_ts, min_interval_days)
+    DB.incrementDailyReviewsCount(card.deck_id)
+    return updated
+end
+
+-- Remaining work for today's session.
+-- new: new cards still allowed today; review: due review cards;
+-- learning: missed cards due now or within the next hour.
+-- next_due: timestamp of the earliest future card (nil if none).
+function DB.getQueueStats(deck_id, now_ts, daily_new_limit)
+    DB.init()
+    local stats = { new = 0, review = 0, learning = 0, remaining = 0, done = 0, next_due = nil }
+    if not deck_id then
+        return stats
+    end
+    local now = now_ts or os.time()
+    local limit = tonumber(daily_new_limit) or 0
+    return withConnection(function(conn)
+        local function scalar(sql, ...)
+            local stmt = conn:prepare(sql)
+            stmt:bind(...)
+            local row = stmt:step()
+            stmt:close()
+            return row and tonumber(row[1]) or nil
+        end
+        local new_total = scalar("SELECT COUNT(*) FROM cards WHERE deck_id = ? AND reps = 0 AND interval = 0;", deck_id) or 0
+        if limit > 0 then
+            local used = scalar("SELECT count FROM daily_new_cards WHERE deck_id = ? AND date = ?;", deck_id, getTodayDateString()) or 0
+            new_total = math.min(new_total, math.max(0, limit - used))
+        end
+        stats.new = new_total
+        stats.review = scalar("SELECT COUNT(*) FROM cards WHERE deck_id = ? AND NOT (reps = 0 AND interval = 0) AND interval >= 1 AND due <= ?;", deck_id, now) or 0
+        stats.learning = scalar("SELECT COUNT(*) FROM cards WHERE deck_id = ? AND NOT (reps = 0 AND interval = 0) AND interval < 1 AND due <= ?;", deck_id, now + 3600) or 0
+        stats.done = scalar("SELECT count FROM daily_reviews WHERE deck_id = ? AND date = ?;", deck_id, getTodayDateString()) or 0
+        stats.next_due = scalar("SELECT MIN(due) FROM cards WHERE deck_id = ? AND NOT (reps = 0 AND interval = 0) AND due > ?;", deck_id, now)
+        stats.remaining = stats.new + stats.review + stats.learning
+        return stats
+    end)
 end
 
 return DB

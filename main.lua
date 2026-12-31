@@ -25,6 +25,7 @@ local NetworkMgr = require("ui/network/manager")
 local LuaSettings = require("luasettings")
 local CheckButton = require("ui/widget/checkbutton")
 local ScrollableContainer = require("ui/widget/container/scrollablecontainer")
+local ProgressWidget = require("ui/widget/progresswidget")
 local GestureRange = require("ui/gesturerange")
 local _ = require("gettext")
 local logger = require("logger")
@@ -290,6 +291,35 @@ function AnkiViewerScreen:paintTo(bb, x, y)
     self.layout:paintTo(bb, offset_x, offset_y)
 end
 
+-- Reads the answer key from the start of the card back ("CERTO ...", "Errado.",
+-- "Verdadeiro", "True", ...). Returns true / false, or nil when the card has no key
+-- (those cards keep the classic Again/Hard/Good/Easy flow).
+local TF_WORDS = {
+    certo = true, verdadeiro = true, ["true"] = true,
+    errado = false, falso = false, ["false"] = false,
+}
+
+local function parseTrueFalseAnswer(back)
+    if type(back) ~= "string" then
+        return nil
+    end
+    local text = back:gsub("<[^>]*>", " "):gsub("&nbsp;", " "):gsub("&amp;", "&")
+    local word = text:match("^%s*(%a+)")
+    if not word then
+        return nil
+    end
+    return TF_WORDS[word:lower()]
+end
+
+local function formatWait(seconds)
+    if seconds < 3600 then
+        return string.format("%dmin", math.max(1, math.floor(seconds / 60 + 0.5)))
+    elseif seconds < 86400 then
+        return string.format("%dh", math.floor(seconds / 3600 + 0.5))
+    end
+    return string.format("%dd", math.floor(seconds / 86400 + 0.5))
+end
+
 function AnkiViewerStudyScreen:init()
     local Screen = Device.screen
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
@@ -380,6 +410,22 @@ function AnkiViewerStudyScreen:init()
     self.status_widget = TextWidget:new{
         face = Font:getFace("smallinfofont"),
         text = "",
+    }
+
+    -- Progress: counters line + bar (updated after every answer)
+    self.progress_text = TextWidget:new{
+        face = Font:getFace("smallinfofont"),
+        text = "",
+    }
+    self.progress_bar = ProgressWidget:new{
+        width = math.floor(Screen:getWidth() * 0.8),
+        height = Screen:scaleBySize(8),
+        percentage = 0,
+        margin_h = 0,
+        margin_v = 0,
+        radius = 0,
+        ticks = nil,
+        last = nil,
     }
 
     self.interval_widget = TextWidget:new{
@@ -505,6 +551,10 @@ function AnkiViewerStudyScreen:init()
         top_controls,
         VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
         self.title_widget,
+        VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
+        self.progress_text,
+        VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
+        self.progress_bar,
     }
 
     -- Row used when showing the front side (only Show answer)
@@ -724,6 +774,50 @@ function AnkiViewerStudyScreen:init()
         VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing },
     }
 
+    -- True/False flow: answer buttons (front) and "Next" (back)
+    local tf_width = math.floor(Screen:getWidth() * 0.85)
+    local tf_front_row = ButtonTable:new{
+        shrink_unneeded_width = true,
+        width = tf_width,
+        buttons = {
+            {
+                { text = _("Certo"), callback = function() self:onAnswerTF(true) end },
+                { text = _("Errado"), callback = function() self:onAnswerTF(false) end },
+                { text = _("Delete"), callback = function() self:onDeleteCard() end },
+            },
+        },
+    }
+    local tf_back_row = ButtonTable:new{
+        shrink_unneeded_width = true,
+        width = tf_width,
+        buttons = {
+            {
+                { text = _("Próximo"), callback = function() self:onNextTF() end },
+                { text = _("Delete"), callback = function() self:onDeleteCard() end },
+            },
+        },
+    }
+    self.tf_front_layout = VerticalGroup:new{
+        align = "center",
+        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing },
+        top_bar,
+        VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
+        self.card_frame,
+        VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
+        tf_front_row,
+        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing },
+    }
+    self.tf_back_layout = VerticalGroup:new{
+        align = "center",
+        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing },
+        top_bar,
+        VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
+        self.card_frame,
+        VerticalSpan:new{ width = VERTICAL_SPAN_SMALL },
+        tf_back_row,
+        VerticalSpan:new{ width = self.fullscreen_top_bottom_spacing },
+    }
+
     self.active_layout = self.front_layout
     self[1] = self.front_layout
 
@@ -761,23 +855,55 @@ function AnkiViewerStudyScreen:setShowButtonVisible(visible)
     end
 end
 
+function AnkiViewerStudyScreen:getDailyNewLimit()
+    if self.plugin then
+        return tonumber(self.plugin:readSetting("daily_new_cards_limit", 20)) or 20
+    end
+    return 20
+end
+
+function AnkiViewerStudyScreen:setLayout(layout)
+    self.active_layout = layout
+    self[1] = layout
+end
+
+-- Updates the "Restam ..." line and the progress bar. Returns the stats.
+function AnkiViewerStudyScreen:updateProgress()
+    local stats = AnkiDB.getQueueStats(self.deck_id, nil, self:getDailyNewLimit())
+    local total = stats.done + stats.remaining
+    local pct = total > 0 and (stats.done / total) or 1
+    self.progress_text:setText(string.format("Restam %d · Novos %d · Revisão %d · Reaprender %d  |  Feitos hoje: %d",
+        stats.remaining, stats.new, stats.review, stats.learning, stats.done))
+    self.progress_bar:setPercentage(pct)
+    return stats
+end
+
 function AnkiViewerStudyScreen:loadNextCard()
     local randomize_equal_due = false
-    local daily_new_limit = 20
     if self.plugin then
         randomize_equal_due = not not self.plugin:readSetting("randomize_equal_due", false)
-        daily_new_limit = tonumber(self.plugin:readSetting("daily_new_cards_limit", 20)) or 20
     end
+    local daily_new_limit = self:getDailyNewLimit()
+    local stats = self:updateProgress()
     local card = AnkiDB.fetchNextDueCard(self.deck_id, nil, randomize_equal_due, daily_new_limit)
+    self.tf_expected = nil
     if not card then
         self.current_card = nil
         self.showing_back = false
         self.card_full_text = nil
-        self.card_widget:setText(_("No cards due."))
+        local msg
+        if stats.done > 0 or stats.next_due then
+            msg = string.format("Acabou por hoje!\n%d respondidos hoje.", stats.done)
+            if stats.next_due then
+                msg = msg .. "\nPróxima revisão em " .. formatWait(math.max(0, stats.next_due - os.time())) .. "."
+            end
+        else
+            msg = _("No cards due.")
+        end
+        self.card_widget:setText(msg)
         self:setShowButtonVisible(false)
         self:setRatingButtonsEnabled(false)
-        self.active_layout = self.front_layout
-        self[1] = self.front_layout
+        self:setLayout(self.front_layout)
         self:refresh()
         return
     end
@@ -785,11 +911,42 @@ function AnkiViewerStudyScreen:loadNextCard()
     self.showing_back = false
     self.card_full_text = card.front
     self.card_widget:setText(card.front)
-    self:setShowButtonVisible(true)
+    self.tf_expected = parseTrueFalseAnswer(card.back)
     self:setRatingButtonsEnabled(false)
-    self.active_layout = self.front_layout
-    self[1] = self.front_layout
+    if self.tf_expected ~= nil then
+        self:setLayout(self.tf_front_layout)
+    else
+        self:setShowButtonVisible(true)
+        self:setLayout(self.front_layout)
+    end
     self:refresh()
+end
+
+function AnkiViewerStudyScreen:onAnswerTF(says_true)
+    if not self.current_card or self.showing_back or self.tf_expected == nil then
+        return
+    end
+    local correct = (says_true == self.tf_expected)
+    local min_interval_days = self.plugin and tonumber(self.plugin:readSetting("min_interval_days", 0)) or 0
+    local is_new_card = (self.current_card.reps == 0 and self.current_card.interval == 0)
+    local updated = AnkiDB.updateCardTrueFalse(self.current_card, correct, nil, min_interval_days)
+    if is_new_card and self.deck_id then
+        AnkiDB.incrementDailyNewCardsCount(self.deck_id)
+    end
+    self.current_card = updated or self.current_card
+    self.showing_back = true
+    local banner = correct and "ACERTOU" or "ERROU"
+    local text = banner .. "\n\n" .. (self.current_card.back or "")
+    self.card_full_text = text
+    self.card_widget:setText(text)
+    self:updateProgress()
+    self:setLayout(self.tf_back_layout)
+    self:refresh()
+end
+
+function AnkiViewerStudyScreen:onNextTF()
+    self.showing_back = false
+    self:loadNextCard()
 end
 
 function AnkiViewerStudyScreen:onShowOrNext()
@@ -819,6 +976,7 @@ function AnkiViewerStudyScreen:onRate(rating)
     local min_interval_days = self.plugin and tonumber(self.plugin:readSetting("min_interval_days", 0)) or 0
     local is_new_card = (self.current_card.reps == 0 and self.current_card.interval == 0)
     local updated = AnkiDB.updateCardScheduling(self.current_card, rating, nil, min_interval_days)
+    AnkiDB.incrementDailyReviewsCount(self.deck_id)
     if is_new_card and self.deck_id then
         AnkiDB.incrementDailyNewCardsCount(self.deck_id)
     end
